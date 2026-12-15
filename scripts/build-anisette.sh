@@ -13,8 +13,16 @@
 set -eu
 cd "$(dirname "$0")/.."
 
-DEVELOPER_DIR=${DEVELOPER_DIR:-/Applications/Xcode_27.2.app/Contents/Developer}
-export DEVELOPER_DIR
+if [ -z "${DEVELOPER_DIR:-}" ] && [ -d /Applications/Xcode_27.2.app/Contents/Developer ]; then
+  DEVELOPER_DIR=/Applications/Xcode_27.2.app/Contents/Developer
+  export DEVELOPER_DIR
+fi
+
+IOS_MIN=${IOS_MIN:-18.0}
+CMAKE_GEN="Unix Makefiles"
+if command -v ninja >/dev/null 2>&1; then
+  CMAKE_GEN="Ninja"
+fi
 
 O=build/anisette
 D="$O/deps"
@@ -41,10 +49,10 @@ xcodebuild -version
 xcrun --sdk iphoneos --show-sdk-version
 
 echo "=== Mbed TLS (static, iOS arm64e) ==="
-cmake -S "$D/mbedtls" -B "$D/mbedtls-build" -G Ninja \
+cmake -S "$D/mbedtls" -B "$D/mbedtls-build" -G "$CMAKE_GEN" \
   -DCMAKE_SYSTEM_NAME=iOS \
   -DCMAKE_OSX_ARCHITECTURES=arm64e \
-  -DCMAKE_OSX_DEPLOYMENT_TARGET=26.0 \
+  -DCMAKE_OSX_DEPLOYMENT_TARGET="$IOS_MIN" \
   -DCMAKE_OSX_SYSROOT=iphoneos \
   -DCMAKE_BUILD_TYPE=Release \
   -DMBEDTLS_FATAL_WARNINGS=OFF \
@@ -62,10 +70,10 @@ for f in "$MBED_INC/mbedtls/version.h" "$MBED_CRYPTO" "$MBED_X509"; do
 done
 
 echo "=== apple-auth core (static, iOS arm64e) ==="
-cmake -S "$D/apple-auth" -B "$D/apple-auth-build" -G Ninja \
+cmake -S "$D/apple-auth" -B "$D/apple-auth-build" -G "$CMAKE_GEN" \
   -DCMAKE_SYSTEM_NAME=iOS \
   -DCMAKE_OSX_ARCHITECTURES=arm64e \
-  -DCMAKE_OSX_DEPLOYMENT_TARGET=26.0 \
+  -DCMAKE_OSX_DEPLOYMENT_TARGET="$IOS_MIN" \
   -DCMAKE_OSX_SYSROOT=iphoneos \
   -DCMAKE_BUILD_TYPE=Release \
   -DBUILD_SHARED_LIBS=OFF \
@@ -82,7 +90,7 @@ ls -l "$D/apple-auth-build"
 # handshake) when TestFlight is enabled, which needs curl and more. Compile just that file
 # here and add it to the core archive.
 echo "=== apple-auth store core ==="
-xcrun --sdk iphoneos clang++ -std=c++20 -arch arm64e -miphoneos-version-min=26.0 -Os \
+xcrun --sdk iphoneos clang++ -std=c++20 -arch arm64e -miphoneos-version-min="$IOS_MIN" -Os \
   -fexceptions -frtti -DAPPLE_AUTH_STATIC_DEFINE \
   -Wno-deprecated-declarations -Wno-unused-parameter -Wno-unused-function -Wno-unused-variable \
   -I"$D/apple-auth/include" -I"$D/apple-auth-build/include" -I"$D/apple-auth/src" -I"$MBED_INC" \
@@ -92,7 +100,7 @@ libtool -static -o "$O/libapple_auth_adi_arm64e.a" \
 ls -l "$O/libapple_auth_adi_arm64e.a"
 
 echo "=== redwood_anisetted ==="
-xcrun --sdk iphoneos clang++ -std=c++20 -arch arm64e -miphoneos-version-min=26.0 -Os -fobjc-arc \
+xcrun --sdk iphoneos clang++ -std=c++20 -arch arm64e -miphoneos-version-min="$IOS_MIN" -Os -fobjc-arc \
   -Wno-deprecated-declarations -Wno-unused-parameter -Wno-unused-function -Wno-unused-variable \
   -I"$D/apple-auth/include" -I"$D/apple-auth-build/include" -I"$MBED_INC" \
   guest/anisette/redwood_anisetted.mm "$O/libapple_auth_adi_arm64e.a" \
@@ -103,7 +111,7 @@ codesign -f -s - "$O/redwood_anisetted"
 file "$O/redwood_anisetted"
 
 echo "=== libredwood26_store.dylib ==="
-xcrun --sdk iphoneos clang -arch arm64e -miphoneos-version-min=26.0 -Os -fobjc-arc -fblocks \
+xcrun --sdk iphoneos clang -arch arm64e -miphoneos-version-min="$IOS_MIN" -Os -fobjc-arc -fblocks \
   -dynamiclib -install_name /redwood/lib/libredwood26_store.dylib \
   -Wno-deprecated-declarations -Wno-unused-parameter -Wno-unused-function -Wno-unused-variable \
   guest/anisette/inject_store26.m \
@@ -125,7 +133,7 @@ done
 cp "$O/redwood_anisetted" "$O/libredwood26_store.dylib" "$DIST/"
 
 echo "=== redwood_fpdec ==="
-xcrun --sdk iphoneos clang -arch arm64e -miphoneos-version-min=26.0 -Os \
+xcrun --sdk iphoneos clang -arch arm64e -miphoneos-version-min="$IOS_MIN" -Os \
   -Wno-deprecated-declarations -Wno-unused-parameter -Wno-unused-function -Wno-unused-variable \
   -Iguest/anisette \
   guest/anisette/redwood_fpdec.c \
@@ -139,7 +147,7 @@ if otool -L "$O/redwood_fpdec" | grep -q PrivateFrameworks; then
 fi
 
 echo "=== libredwood26_fp.dylib ==="
-xcrun --sdk iphoneos clang -arch arm64e -miphoneos-version-min=26.0 -Os \
+xcrun --sdk iphoneos clang -arch arm64e -miphoneos-version-min="$IOS_MIN" -Os \
   -dynamiclib -install_name /usr/libexec/libredwood26_fp.dylib \
   -Wno-deprecated-declarations -Wno-unused-parameter -Wno-unused-function -Wno-unused-variable \
   guest/anisette/inject_fp26.c \
