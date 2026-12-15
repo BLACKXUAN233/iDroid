@@ -8,6 +8,8 @@
 #
 # The two libraries they need are fetched here and pinned: apple-auth v0.1.3 (MIT, the
 # clean-room ADI implementation) and Mbed TLS v3.6.2 (Apache-2.0). They are not committed.
+# apple-auth gets guest/anisette/patches/apple-auth-store-v1-md.patch first: the daemon
+# provisions a Store profile bound to its DSID, which v0.1.3 alone does not support.
 set -eu
 cd "$(dirname "$0")/.."
 
@@ -24,6 +26,12 @@ if [ ! -d "$D/apple-auth/.git" ]; then
 fi
 if [ ! -d "$D/mbedtls/.git" ]; then
   git clone --depth 1 --branch v3.6.2 https://github.com/Mbed-TLS/mbedtls.git "$D/mbedtls"
+fi
+# nx789j's Store provisioning patch (store_dsid in ProvisioningSession). Apply it once; a
+# second run of this script on the same tree must not double-apply it.
+PATCH="$PWD/guest/anisette/patches/apple-auth-store-v1-md.patch"
+if ! git -C "$D/apple-auth" apply --reverse --check "$PATCH" 2>/dev/null; then
+  git -C "$D/apple-auth" apply "$PATCH"
 fi
 # 3.6 needs its framework/ submodule for the CMake build.
 git -C "$D/mbedtls" submodule update --init --recursive --depth 1
