@@ -8,10 +8,6 @@ on:
         description: Shared nonce for the relay
         required: true
         type: string
-      issue:
-        description: Issue number used to publish the tunnel endpoint
-        required: true
-        type: string
       minutes:
         description: Keep-alive minutes
         required: false
@@ -20,7 +16,7 @@ on:
 
 permissions:
   contents: read
-  issues: write
+  statuses: write
 
 jobs:
   relay:
@@ -42,7 +38,6 @@ jobs:
       - name: Relay with public tunnel
         env:
           RW_NAC_NONCE: ${{ inputs.nonce }}
-          ISSUE: ${{ inputs.issue }}
           MINUTES: ${{ inputs.minutes }}
           GH_TOKEN: ${{ github.token }}
         run: bash scripts/nac-relay-ci.sh

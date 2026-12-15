@@ -1,22 +1,22 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: MPL-2.0
 # Temporary GitHub Actions helper: run the nx789j macOS NAC relay with a
-# public TCP tunnel (bore.pub) and publish the tunnel endpoint as an issue
-# comment. Used for iDroid Apple Account sign-in testing only.
+# public TCP tunnel (bore.pub) and publish the tunnel endpoint as a commit
+# status. Used for iDroid Apple Account sign-in testing only.
 set -euo pipefail
 
 : "${RW_NAC_NONCE:?nonce required}"
-: "${ISSUE:?issue number required}"
 : "${MINUTES:=90}"
 : "${GH_TOKEN:?token required}"
 : "${GITHUB_REPOSITORY:?repo required}"
+: "${GITHUB_SHA:?commit sha required}"
 
 BORE_URL="https://github.com/ekzhang/bore/releases/download/v0.6.0/bore-v0.6.0-aarch64-apple-darwin.tar.gz"
 
 comment() {
-  jq -n --arg body "$1" '{body:$body}' |
+  jq -n --arg d "$1" '{state:"pending",context:"nac-relay",description:$d}' |
     curl -sS -X POST -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" -d @- \
-      "https://api.github.com/repos/${GITHUB_REPOSITORY}/issues/${ISSUE}/comments" >/dev/null
+      "https://api.github.com/repos/${GITHUB_REPOSITORY}/statuses/${GITHUB_SHA}" >/dev/null
 }
 
 mkdir -p build
