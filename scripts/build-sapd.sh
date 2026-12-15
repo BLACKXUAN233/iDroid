@@ -41,6 +41,8 @@ echo "=== sapd host build and self-test ==="
 "$O/sapd-host" -selftest
 
 echo "=== Unicorn (static, iOS arm64) ==="
+# aarch64, not ipatool's build-ios.sh default x86: the SAP engine always creates an
+# ARM64 emulator (unicorn.New -> archARM64), so an x86-only library fails with UC_ERR_ARCH.
 UD="$O/unicorn"
 if [ ! -d "$UD/unicorn-2.1.4" ]; then
   mkdir -p "$UD"
@@ -56,7 +58,7 @@ cmake -S "$UD/unicorn-2.1.4" -B "$UD/build" \
   -DCMAKE_SYSTEM_NAME=iOS -DCMAKE_OSX_SYSROOT="$SDKROOT" \
   -DCMAKE_OSX_ARCHITECTURES=arm64 -DCMAKE_OSX_DEPLOYMENT_TARGET=15.0 \
   -DCMAKE_C_FLAGS='-target arm64-apple-ios15.0' -DCMAKE_BUILD_TYPE=Release \
-  -DBUILD_SHARED_LIBS=OFF -DUNICORN_ARCH=x86 -DUNICORN_BUILD_TESTS=OFF -DUNICORN_INSTALL=OFF
+  -DBUILD_SHARED_LIBS=OFF -DUNICORN_ARCH=aarch64 -DUNICORN_BUILD_TESTS=OFF -DUNICORN_INSTALL=OFF
 cmake --build "$UD/build" --parallel "$(sysctl -n hw.ncpu)"
 
 echo "=== sapd (iOS arm64, static Unicorn) ==="
