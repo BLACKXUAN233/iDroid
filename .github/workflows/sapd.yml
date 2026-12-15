@@ -1,0 +1,38 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+# Builds sapd, the loopback SAP/Mescal signer used by the Apple Account
+# experiment, and self-tests its signing engine on the Apple silicon runner.
+# It does not change the app.
+name: Apple Account sapd
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'guest/anisette/sapd/**'
+      - 'scripts/build-sapd.sh'
+      - '.github/workflows/sapd.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  sapd:
+    runs-on: xcode-27
+    timeout-minutes: 60
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version: '1.27.5'
+          cache: false
+      - name: Build and self-test sapd
+        run: sh scripts/build-sapd.sh
+      - uses: actions/upload-artifact@v7
+        with:
+          name: sapd
+          path: build/anisette/dist/sapd
+          if-no-files-found: error
