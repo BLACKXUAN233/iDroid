@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"strings"
 
 	"github.com/blacktop/go-plist"
 )
@@ -682,7 +683,91 @@ func ownJobs(root string, lds map[string]any) bool {
 		delete(lds, locationJobKey)
 		changed = true
 	}
+	changed = injectLibraries(root, lds) || changed
 	return changed
+}
+
+// injectedLibraries maps a daemon's job label to the library DYLD_INSERT_LIBRARIES adds to
+// its environment, while that library is installed in the root. guest/probe checks the
+// mechanism on a daemon that starts at boot and on the account daemon this work is for;
+// the Apple Account library takes the probe's place and the syslogd entry goes when the
+// real hooks arrive.
+var injectedLibraries = map[string]string{
+	"com.apple.syslogd": "/usr/libexec/libidroid-probe.dylib",
+	"com.apple.akd":     "/usr/libexec/libidroid-probe.dylib",
+}
+
+// injectLibraries puts the injectedLibraries into the jobs that ask for them. A library
+// missing from the root is taken out again: dyld refuses to start a process whose inserted
+// library is missing. Says whether anything changed.
+func injectLibraries(root string, lds map[string]any) bool {
+	changed := false
+	for _, raw := range lds {
+		job, ok := raw.(map[string]any)
+		if !ok {
+			continue
+		}
+		label, _ := job["Label"].(string)
+		library, ok := injectedLibraries[label]
+		if !ok {
+			continue
+		}
+		if injectLibrary(root, job, library) {
+			changed = true
+		}
+	}
+	return changed
+}
+
+// injectLibrary adds or removes one library in a job's EnvironmentVariables, leaving the
+// other variables and other inserted libraries alone. Returns whether the job changed.
+func injectLibrary(root string, job map[string]any, library string) bool {
+	_, statErr := os.Stat(filepath.Join(root, strings.TrimPrefix(library, "/")))
+	want := statErr == nil
+	env, envIsMap := job["EnvironmentVariables"].(map[string]any)
+	if !envIsMap && job["EnvironmentVariables"] != nil {
+		return false // an environment this code does not understand
+	}
+	var value string
+	if env != nil {
+		value, _ = env["DYLD_INSERT_LIBRARIES"].(string)
+	}
+	var libs []string
+	found := false
+	for _, lib := range strings.Split(value, ":") {
+		if lib == "" {
+			continue
+		}
+		if lib == library {
+			found = true
+			if !want {
+				continue
+			}
+		}
+		libs = append(libs, lib)
+	}
+	if want && !found {
+		libs = append(libs, library)
+	}
+	next := strings.Join(libs, ":")
+	if next == value && want == found {
+		return false
+	}
+	if next == "" {
+		if env != nil {
+			delete(env, "DYLD_INSERT_LIBRARIES")
+			if len(env) == 0 {
+				delete(job, "EnvironmentVariables")
+			}
+		}
+		return true
+	}
+	if env == nil {
+		env = map[string]any{}
+		job["EnvironmentVariables"] = env
+	}
+	env["DYLD_INSERT_LIBRARIES"] = next
+	return true
 }
 
 func jobCmd(args []string) error {

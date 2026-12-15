@@ -1,0 +1,87 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+# Builds the injection probe for iOS on the Apple silicon runner and checks the fwprep side of
+# it: the launchd cache injection (tools/fwprep) and the Android fwprep binary.
+name: iOS probe
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'guest/probe/**'
+      - 'scripts/build-probe.sh'
+      - 'scripts/build-fwprep.sh'
+      - 'tools/fwprep/**'
+      - '.github/workflows/ios-build.yml'
+  pull_request:
+    paths:
+      - 'guest/probe/**'
+      - 'scripts/build-probe.sh'
+      - 'scripts/build-fwprep.sh'
+      - 'tools/fwprep/**'
+      - '.github/workflows/ios-build.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    runs-on: xcode-27
+    timeout-minutes: 15
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
+    steps:
+      - uses: actions/checkout@v7
+      - name: Toolchain
+        run: |
+          xcodebuild -version
+          xcrun --sdk iphoneos --show-sdk-version
+      - name: Build the injection probe
+        run: sh scripts/build-probe.sh
+      - uses: actions/upload-artifact@v7
+        with:
+          name: idroid-probe
+          path: build/guest-probe/libidroid-probe.dylib
+          if-no-files-found: error
+
+  fwprep-tests:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: tools/fwprep/go.mod
+          cache-dependency-path: tools/fwprep/go.sum
+      - name: Run the launchd injection tests
+        working-directory: tools/fwprep
+        run: |
+          ./with-apfs.sh vet ./...
+          ./with-apfs.sh test -run '^(TestInjectedLibraries|TestEnsureOwnJobs)$' -v .
+
+  fwprep-android:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      NDK_VERSION: 29.0.14206865
+    steps:
+      - uses: actions/checkout@v7
+      - name: NDK
+        run: |
+          SDKMANAGER="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          NDK="$ANDROID_HOME/ndk/$NDK_VERSION"
+          [ -d "$NDK" ] || yes | "$SDKMANAGER" "ndk;$NDK_VERSION" >/dev/null
+          test -d "$NDK"
+          echo "ANDROID_NDK=$NDK" >> "$GITHUB_ENV"
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: tools/fwprep/go.mod
+          cache-dependency-path: tools/fwprep/go.sum
+      - name: Build fwprep for Android arm64
+        run: sh scripts/build-fwprep.sh android
+      - uses: actions/upload-artifact@v7
+        with:
+          name: fwprep-android-arm64
+          path: build/android/fwprep
+          if-no-files-found: error

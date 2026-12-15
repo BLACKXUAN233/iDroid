@@ -2220,3 +2220,127 @@ func TestLocationJob(t *testing.T) {
 		t.Fatal("the location job stayed without its daemon")
 	}
 }
+
+func TestInjectedLibraries(t *testing.T) {
+	root := t.TempDir()
+	cache := filepath.Join(root, "System/Library/xpc/launchd.plist")
+	lib := filepath.Join(root, "usr/libexec/libidroid-probe.dylib")
+	for _, file := range []string{cache, lib} {
+		if err := os.MkdirAll(filepath.Dir(file), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(lib, nil, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	const other = "/usr/libexec/other.dylib"
+	const akdKey = "/System/Library/LaunchDaemons/com.apple.akd.plist"
+	const otherKey = "/System/Library/LaunchDaemons/com.apple.lsd.plist"
+	firmware := map[string]any{
+		akdKey: map[string]any{
+			"Label": "com.apple.akd",
+			"EnvironmentVariables": map[string]any{
+				"DYLD_INSERT_LIBRARIES": other,
+				"OTHER":                 "1",
+			},
+		},
+		otherKey: map[string]any{
+			"Label":                "com.apple.lsd",
+			"EnvironmentVariables": map[string]any{"DYLD_INSERT_LIBRARIES": other},
+		},
+	}
+	if err := writePlist(cache, map[string]any{"LaunchDaemons": firmware}); err != nil {
+		t.Fatal(err)
+	}
+	read := func() map[string]any {
+		raw, err := os.ReadFile(cache)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var doc map[string]any
+		if _, err := plist.Unmarshal(raw, &doc); err != nil {
+			t.Fatal(err)
+		}
+		return doc["LaunchDaemons"].(map[string]any)
+	}
+	envOf := func(lds map[string]any, key string) map[string]any {
+		job, _ := lds[key].(map[string]any)
+		env, _ := job["EnvironmentVariables"].(map[string]any)
+		return env
+	}
+	inserted := func(lds map[string]any, key string) string {
+		value, _ := envOf(lds, key)["DYLD_INSERT_LIBRARIES"].(string)
+		return value
+	}
+
+	if err := ensureOwnJobs(root); err != nil {
+		t.Fatal(err)
+	}
+	lds := read()
+	if got, want := inserted(lds, akdKey), other+":/usr/libexec/libidroid-probe.dylib"; got != want {
+		t.Errorf("akd DYLD_INSERT_LIBRARIES = %q, want %q", got, want)
+	}
+	if got := envOf(lds, akdKey)["OTHER"]; got != "1" {
+		t.Errorf("akd OTHER = %v, want 1", got)
+	}
+	if got := inserted(lds, otherKey); got != other {
+		t.Errorf("lsd DYLD_INSERT_LIBRARIES = %q, want %q", got, other)
+	}
+
+	// The same cache is left alone on the next run.
+	old := time.Now().Add(-time.Hour)
+	if err := os.Chtimes(cache, old, old); err != nil {
+		t.Fatal(err)
+	}
+	before, _ := os.Stat(cache)
+	if err := ensureOwnJobs(root); err != nil {
+		t.Fatal(err)
+	}
+	if after, _ := os.Stat(cache); !after.ModTime().Equal(before.ModTime()) {
+		t.Error("the cache was written again")
+	}
+
+	// Without the library in the root it is taken out, other variables stay.
+	if err := os.Remove(lib); err != nil {
+		t.Fatal(err)
+	}
+	if err := ensureOwnJobs(root); err != nil {
+		t.Fatal(err)
+	}
+	lds = read()
+	if got := inserted(lds, akdKey); got != other {
+		t.Errorf("akd DYLD_INSERT_LIBRARIES without the library = %q, want %q", got, other)
+	}
+	if got := envOf(lds, akdKey)["OTHER"]; got != "1" {
+		t.Errorf("akd OTHER without the library = %v, want 1", got)
+	}
+
+	// A job without an environment gets one only while the library is there, and loses
+	// the empty EnvironmentVariables again when it goes.
+	if err := writePlist(cache, map[string]any{"LaunchDaemons": map[string]any{
+		akdKey: map[string]any{"Label": "com.apple.akd"},
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(lib, nil, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := ensureOwnJobs(root); err != nil {
+		t.Fatal(err)
+	}
+	lds = read()
+	if got, want := inserted(lds, akdKey), "/usr/libexec/libidroid-probe.dylib"; got != want {
+		t.Errorf("akd DYLD_INSERT_LIBRARIES alone = %q, want %q", got, want)
+	}
+	if err := os.Remove(lib); err != nil {
+		t.Fatal(err)
+	}
+	if err := ensureOwnJobs(root); err != nil {
+		t.Fatal(err)
+	}
+	lds = read()
+	job := lds[akdKey].(map[string]any)
+	if _, ok := job["EnvironmentVariables"]; ok {
+		t.Errorf("akd kept an empty EnvironmentVariables: %#v", job)
+	}
+}
