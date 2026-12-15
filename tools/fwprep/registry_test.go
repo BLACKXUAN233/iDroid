@@ -620,3 +620,28 @@ func readRegistryBytes(b []byte) (value, error) {
 	r := registryReader{data: b[4:]}
 	return r.value(0)
 }
+
+// MobileGestalt answers HardwarePlatform from IOPlatformExpertDevice's platform-name, which
+// iBoot fills from the SoC. AMSDevice reads that answer; nil makes its store operations fail.
+func TestPlatformNameFillsDeviceTree(t *testing.T) {
+	dt := &dtNode{
+		props: []dtProp{
+			{name: "name", value: []byte("device-tree\x00")},
+			{name: "platform-name", placeholder: true},
+		},
+		children: []*dtNode{{props: []dtProp{
+			{name: "name", value: []byte("arm-io\x00")},
+			{name: "compatible", value: []byte("t8110\x00arm-io,t8110\x00")},
+		}}},
+	}
+	if got := string(platformNameOf(dt)); got != "t8110\x00" {
+		t.Fatalf("platformNameOf = %q, want t8110", got)
+	}
+	oldFills, oldAdded := deviceFills, deviceAdded
+	defer func() { deviceFills, deviceAdded = oldFills, oldAdded }()
+	deviceFills, deviceAdded = map[string][]byte{"platform-name": platformNameOf(dt)}, nil
+	node := dtToNodes(dt, &ids{0})
+	if v, i := node.props.get("platform-name"); i < 0 || string(v.(vData)) != "t8110\x00" {
+		t.Fatalf("device tree platform-name = %v, want t8110", v)
+	}
+}

@@ -282,6 +282,36 @@ func u64(v uint64) []byte { return binary.LittleEndian.AppendUint64(nil, v) }
 
 func cstr(b []byte) string { return string(bytes.SplitN(b, []byte{0}, 2)[0]) }
 
+// platformNameOf is the SoC name iBoot writes to the device tree's platform-name (t8110 for
+// this phone). MobileGestalt answers it as HardwarePlatform; AMSDevice and CoreVideo read
+// that answer, and AMSDevice fails the account's store operations when it is nil. The tree
+// carries platform-name only as a placeholder; the arm-io node's compatible names the SoC.
+func platformNameOf(dt *dtNode) []byte {
+	var found []byte
+	var walk func(*dtNode)
+	walk = func(n *dtNode) {
+		if found != nil {
+			return
+		}
+		if v, ok := n.prop("compatible"); ok {
+			for _, c := range bytes.Split(v, []byte{0}) {
+				if r := bytes.TrimPrefix(c, []byte("arm-io,")); len(r) != len(c) && len(r) > 0 {
+					found = append(append([]byte{}, r...), 0)
+					return
+				}
+			}
+		}
+		for _, ch := range n.children {
+			walk(ch)
+		}
+	}
+	walk(dt)
+	if found == nil {
+		return []byte("t8110\x00")
+	}
+	return found
+}
+
 var base = []string{"IOService", "IORegistryEntry", "OSObject"}
 
 func cat(a []string, b ...string) []string { return append(append([]string{}, b...), a...) }
@@ -385,6 +415,13 @@ func buildRegistry(dt *dtNode, camera bool) *regNode {
 	if strings.HasPrefix(cstr(m), "iPad") {
 		deviceFills, deviceAdded = padFills, padAdded()
 	}
+	// platform-name is what iBoot fills from the SoC; with it MobileGestalt's HardwarePlatform
+	// answer (read by AMSDevice and the store's user agent) is non-nil.
+	fillsFor := map[string][]byte{"platform-name": platformNameOf(dt)}
+	for k, v := range deviceFills {
+		fillsFor[k] = v
+	}
+	deviceFills = fillsFor
 	tree := dtToNodes(dt, id)
 	// Only services the kernel implements (or that are harmless when present) are published:
 	// a published service sends its clients down the hardware path.
@@ -539,6 +576,7 @@ func buildRegistry(dt *dtNode, camera bool) *regNode {
 		props: vDict{{"IOPlatformSerialNumber", vStr("F2LXJ0NN0D27")},
 			{"IOPlatformUUID", vStr("6B0E3C9A-1D27-4F2A-9C11-D27A00000001")},
 			{"model", vData(model)}, {"compatible", vData(compatible)},
+			{"platform-name", vData(platformNameOf(dt))},
 			{"IOPolledInterface", vStr("")}},
 		children: services}
 	return &regNode{name: "Root", class: "IORegistryEntry", chain: []string{"IORegistryEntry", "OSObject"}, planes: 3,
@@ -781,7 +819,7 @@ func makeRegistry(devicetree, out string, camera bool) error {
 
 // Bump whenever what buildRegistry makes changes: a root made before is made again at its
 // next boot (refreshRegistry).
-const registryVersion = "7\n"
+const registryVersion = "8\n"
 
 // The same for what buildRegistry makes of a watch's tree alone, so that a change there makes
 // the watches' registries again and leaves the phones' (which keep no tree to make one from
