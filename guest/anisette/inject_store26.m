@@ -6139,6 +6139,12 @@ hook_SecItemAdd(CFDictionaryRef attrs, CFTypeRef *result)
 {
 	OSStatus (*fn)(CFDictionaryRef, CFTypeRef *) = __atomic_load_n(&orig_SecItemAdd, __ATOMIC_ACQUIRE);
 	if (fn == NULL) {
+		fn = (OSStatus (*)(CFDictionaryRef, CFTypeRef *))dlsym(RTLD_NEXT, "SecItemAdd");
+		if (fn != NULL) {
+			__atomic_store_n(&orig_SecItemAdd, fn, __ATOMIC_RELEASE);
+		}
+	}
+	if (fn == NULL) {
 		return errSecUnimplemented;
 	}
 	if (t_in_sec_item > 0) {
@@ -6162,6 +6168,12 @@ hook_SecItemUpdate(CFDictionaryRef query, CFDictionaryRef attrs)
 {
 	OSStatus (*fn)(CFDictionaryRef, CFDictionaryRef) = __atomic_load_n(&orig_SecItemUpdate, __ATOMIC_ACQUIRE);
 	if (fn == NULL) {
+		fn = (OSStatus (*)(CFDictionaryRef, CFDictionaryRef))dlsym(RTLD_NEXT, "SecItemUpdate");
+		if (fn != NULL) {
+			__atomic_store_n(&orig_SecItemUpdate, fn, __ATOMIC_RELEASE);
+		}
+	}
+	if (fn == NULL) {
 		return errSecUnimplemented;
 	}
 	if (t_in_sec_item > 0) {
@@ -6180,6 +6192,24 @@ hook_SecItemUpdate(CFDictionaryRef query, CFDictionaryRef attrs)
 	return st;
 }
 
+/*
+ * The device has no jailbreak Substrate, so the inline SecItem hooks above never
+ * get installed there.  Interpose the two Security entry points instead: dyld
+ * rewrites every image's binding in this process (Accounts.framework included)
+ * to call the hooks, and the hooks find the real functions with RTLD_NEXT.
+ */
+#define RW_DYLD_INTERPOSE(_replacement, _replacee) \
+	__attribute__((used)) static struct { \
+		const void *replacement; \
+		const void *replacee; \
+	} _rw_interpose_##_replacee \
+	    __attribute__((section("__DATA,__interpose"))) = { \
+		(const void *)(unsigned long)&_replacement, \
+		(const void *)(unsigned long)&_replacee \
+	};
+RW_DYLD_INTERPOSE(hook_SecItemAdd, SecItemAdd)
+RW_DYLD_INTERPOSE(hook_SecItemUpdate, SecItemUpdate)
+
 static void
 install_akd_kc_hooks(void)
 {
@@ -6194,18 +6224,23 @@ install_akd_kc_hooks(void)
 	}
 	kc_done = true;
 	rw_mshook_fn_t mshook = rw_resolve_mshook();
-	if (mshook == NULL) {
-		pthread_mutex_unlock(&g_kc_hook_mu);
-		rw_log("redwood_store[%s]: libsubstrate not present, skipping inline SecItem hook\n", g_proc);
-		return;
+	if (mshook != NULL) {
+		mshook((void *)SecItemAdd, (void *)hook_SecItemAdd, (void **)&orig_SecItemAdd);
+		mshook((void *)SecItemUpdate, (void *)hook_SecItemUpdate, (void **)&orig_SecItemUpdate);
+	} else {
+		OSStatus (*add)(CFDictionaryRef, CFTypeRef *) =
+		    (OSStatus (*)(CFDictionaryRef, CFTypeRef *))dlsym(RTLD_NEXT, "SecItemAdd");
+		OSStatus (*upd)(CFDictionaryRef, CFDictionaryRef) =
+		    (OSStatus (*)(CFDictionaryRef, CFDictionaryRef))dlsym(RTLD_NEXT, "SecItemUpdate");
+		__atomic_store_n(&orig_SecItemAdd, add, __ATOMIC_RELEASE);
+		__atomic_store_n(&orig_SecItemUpdate, upd, __ATOMIC_RELEASE);
 	}
-	mshook((void *)SecItemAdd, (void *)hook_SecItemAdd, (void **)&orig_SecItemAdd);
-	mshook((void *)SecItemUpdate, (void *)hook_SecItemUpdate, (void **)&orig_SecItemUpdate);
 	__atomic_thread_fence(__ATOMIC_RELEASE);
 	pthread_mutex_unlock(&g_kc_hook_mu);
 	rw_record_boot_hooks(RW_GRP_KC, 2);
 	if (g_store_verbose) {
-		rw_log("redwood_store[%s]: installed SecItemAdd/SecItemUpdate protection-class mapping\n", g_proc);
+		rw_log("redwood_store[%s]: installed SecItemAdd/SecItemUpdate protection-class mapping (%s)\n",
+		    g_proc, mshook != NULL ? "mshook" : "dyld interpose");
 	}
 }
 
