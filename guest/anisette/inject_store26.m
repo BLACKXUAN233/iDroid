@@ -10140,16 +10140,38 @@ hook_aa_resp_init_media(__attribute__((ns_consumed)) id self, SEL _cmd,
 			    httpSt, dlen, ctBuf, keysBuf, mmSt2, mmLen, mmH6, ckLen, ckH6, msgBuf);
 			rw_aa_raw_diag_append("AATokenExchResp", rbuf);
 			if (httpSt != 200L && [data isKindOfClass:[NSData class]] && dlen > 0UL) {
-				char xbuf[420];
-				size_t xl = (size_t)(dlen > 380UL ? 380UL : dlen);
+				char xbuf[1024];
+				size_t xl = (size_t)(dlen > 900UL ? 900UL : dlen);
 				rw_aa_sanitize_diag_text((const char *)[(NSData *)data bytes], xl, xbuf, sizeof(xbuf));
 				if (xbuf[0] == '\0') {
 					strlcpy(xbuf, "binary", sizeof(xbuf));
 				}
-				char bbuf[512];
+				char bbuf[1200];
 				snprintf(bbuf, sizeof(bbuf), "http=%ld sess=%d xml=%s", httpSt,
 				    [hr valueForHTTPHeaderField:@"X-Apple-Session-Token"] != nil ? 1 : 0, xbuf);
 				rw_aa_raw_diag_append("AATokenExchBody", bbuf);
+				id plObj = [NSPropertyListSerialization propertyListWithData:(NSData *)data
+				    options:0 format:NULL error:NULL];
+				if ([plObj isKindOfClass:[NSDictionary class]]) {
+					NSDictionary *pd = (NSDictionary *)plObj;
+					NSArray *fields = @[@"description", @"ErrorID", @"Header", @"Body",
+					    @"DialogType", @"HelpLink", @"DefaultButtonLink", @"Default",
+					    @"DefaultButtonLabel"];
+					for (NSString *fk in fields) {
+						id fv = pd[fk];
+						if (![fv isKindOfClass:[NSString class]] ||
+						    [(NSString *)fv UTF8String] == NULL) {
+							continue;
+						}
+						const char *fs = [(NSString *)fv UTF8String];
+						char fbuf[180];
+						rw_aa_sanitize_diag_text(fs, strlen(fs), fbuf, sizeof(fbuf));
+						char lbuf[280];
+						snprintf(lbuf, sizeof(lbuf), "key=%s val=%s",
+						    [(NSString *)fk UTF8String], fbuf);
+						rw_aa_raw_diag_append("AATokenExchField", lbuf);
+					}
+				}
 			}
 		} else if (u != nil && (long)hr.statusCode == 401L &&
 		    strstr(u.UTF8String, "icloud.com") != NULL &&
