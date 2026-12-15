@@ -1,0 +1,48 @@
+# SPDX-License-Identifier: MPL-2.0
+name: NAC relay (temporary)
+
+on:
+  workflow_dispatch:
+    inputs:
+      nonce:
+        description: Shared nonce for the relay
+        required: true
+        type: string
+      issue:
+        description: Issue number used to publish the tunnel endpoint
+        required: true
+        type: string
+      minutes:
+        description: Keep-alive minutes
+        required: false
+        default: '90'
+        type: string
+
+permissions:
+  contents: read
+  issues: write
+
+jobs:
+  relay:
+    runs-on: xcode-27
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Build and self-test the relay
+        run: |
+          set -euo pipefail
+          mkdir -p build
+          clang -fobjc-arc -O2 -Wall -Wextra -Werror \
+            -framework Foundation -framework Security \
+            guest/anisette/macos_nac_relay.m -o build/nac-relay
+          chmod 0755 build/nac-relay
+          ./build/nac-relay --self-test | tee build/nac-relay-selftest.log
+      - name: Relay with public tunnel
+        env:
+          RW_NAC_NONCE: ${{ inputs.nonce }}
+          ISSUE: ${{ inputs.issue }}
+          MINUTES: ${{ inputs.minutes }}
+          GH_TOKEN: ${{ github.token }}
+        run: bash scripts/nac-relay-ci.sh
