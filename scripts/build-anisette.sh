@@ -25,6 +25,8 @@ fi
 if [ ! -d "$D/mbedtls/.git" ]; then
   git clone --depth 1 --branch v3.6.2 https://github.com/Mbed-TLS/mbedtls.git "$D/mbedtls"
 fi
+# 3.6 needs its framework/ submodule for the CMake build.
+git -C "$D/mbedtls" submodule update --init --recursive --depth 1
 
 echo "=== Xcode ==="
 xcodebuild -version
