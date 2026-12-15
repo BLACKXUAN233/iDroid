@@ -5437,11 +5437,17 @@ rw_teach_account_promise(void)
 }
 
 static id (*orig_acct_for_media)(id, SEL, id, BOOL);
+static _Thread_local int t_in_acct_for_media = 0;
 static id
 hook_acct_for_media(id self, SEL _cmd, id mediaType, BOOL updateSf)
 {
+	if (t_in_acct_for_media > 0) {
+		return orig_acct_for_media != NULL ? orig_acct_for_media(self, _cmd, mediaType, updateSf) : nil;
+	}
+	t_in_acct_for_media++;
 	rw_teach_account_promise();
 	id local = ((id (*)(id, SEL))objc_msgSend)(self, sel_registerName("ams_localiTunesAccount"));
+	t_in_acct_for_media--;
 	Class promiseCls = objc_getClass("AMSPromise");
 	if (rw_store_acct_for_media_decide(local != nil, promiseCls != Nil) == RW_LOCAL_ACCT_PROMISE_LOCAL) {
 		return ((id (*)(id, SEL, id))objc_msgSend)((id)promiseCls, sel_registerName("promiseWithResult:"), local);
