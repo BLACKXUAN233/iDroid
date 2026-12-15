@@ -10139,6 +10139,18 @@ hook_aa_resp_init_media(__attribute__((ns_consumed)) id self, SEL _cmd,
 			    rw_aa_login_safe_endpoint(u.UTF8String),
 			    httpSt, dlen, ctBuf, keysBuf, mmSt2, mmLen, mmH6, ckLen, ckH6, msgBuf);
 			rw_aa_raw_diag_append("AATokenExchResp", rbuf);
+			if (httpSt != 200L && [data isKindOfClass:[NSData class]] && dlen > 0UL) {
+				char xbuf[420];
+				size_t xl = (size_t)(dlen > 380UL ? 380UL : dlen);
+				rw_aa_sanitize_diag_text((const char *)[(NSData *)data bytes], xl, xbuf, sizeof(xbuf));
+				if (xbuf[0] == '\0') {
+					strlcpy(xbuf, "binary", sizeof(xbuf));
+				}
+				char bbuf[512];
+				snprintf(bbuf, sizeof(bbuf), "http=%ld sess=%d xml=%s", httpSt,
+				    [hr valueForHTTPHeaderField:@"X-Apple-Session-Token"] != nil ? 1 : 0, xbuf);
+				rw_aa_raw_diag_append("AATokenExchBody", bbuf);
+			}
 		} else if (u != nil && (long)hr.statusCode == 401L &&
 		    strstr(u.UTF8String, "icloud.com") != NULL &&
 		    __atomic_fetch_add(&g_aa_http401_cnt, 1u, __ATOMIC_RELAXED) < 24u) {
