@@ -123,6 +123,37 @@ for marker in "127.0.0.1:8099/sign" "NSPPrivateAccessTokenFetcher" "_addiTunesSt
 done
 
 cp "$O/redwood_anisetted" "$O/libredwood26_store.dylib" "$DIST/"
+
+echo "=== redwood_fpdec ==="
+xcrun --sdk iphoneos clang -arch arm64e -miphoneos-version-min=26.0 -Os \
+  -Wno-deprecated-declarations -Wno-unused-parameter -Wno-unused-function -Wno-unused-variable \
+  -Iguest/anisette \
+  guest/anisette/redwood_fpdec.c \
+  -o "$O/redwood_fpdec"
+codesign -f -s - "$O/redwood_fpdec"
+file "$O/redwood_fpdec"
+otool -L "$O/redwood_fpdec"
+
+if otool -L "$O/redwood_fpdec" | grep -q PrivateFrameworks; then
+  echo "redwood_fpdec links a PrivateFramework"; exit 1
+fi
+
+echo "=== libredwood26_fp.dylib ==="
+xcrun --sdk iphoneos clang -arch arm64e -miphoneos-version-min=26.0 -Os \
+  -dynamiclib -install_name /usr/libexec/libredwood26_fp.dylib \
+  -Wno-deprecated-declarations -Wno-unused-parameter -Wno-unused-function -Wno-unused-variable \
+  guest/anisette/inject_fp26.c \
+  -lobjc \
+  -o "$O/libredwood26_fp.dylib"
+codesign -f -s - "$O/libredwood26_fp.dylib"
+file "$O/libredwood26_fp.dylib"
+otool -L "$O/libredwood26_fp.dylib"
+
+if otool -L "$O/libredwood26_fp.dylib" | grep -q PrivateFrameworks; then
+  echo "libredwood26_fp.dylib links a PrivateFramework"; exit 1
+fi
+
+cp "$O/redwood_fpdec" "$O/libredwood26_fp.dylib" "$DIST/"
 cp guest/anisette/com.redwood.anisetted.plist "$DIST/"
-(cd "$DIST" && shasum -a 256 redwood_anisetted libredwood26_store.dylib > SHA256SUMS)
+(cd "$DIST" && shasum -a 256 redwood_anisetted libredwood26_store.dylib redwood_fpdec libredwood26_fp.dylib > SHA256SUMS)
 ls -l "$DIST"

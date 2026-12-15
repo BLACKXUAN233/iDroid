@@ -445,6 +445,7 @@ rw_ani_backoff_on_success(rw_ani_backoff_t *b)
 #define RW_FPDEC_CRED_DIR_DEFAULT    "/private/var/hakios/fairplay"
 #define RW_FPDEC_APPS_ROOT_DEFAULT   "/private/var/containers/Bundle/Application"
 #define RW_FPDEC_BIN_DEFAULT         "/redwood/bin/redwood_fpdec"
+#define RW_FPDEC_BIN_ALT             "/usr/libexec/redwood_fpdec"
 #define RW_FPDEC_LDID_DEFAULT        "/var/jb/usr/bin/ldid"
 #define RW_FPDEC_LOG_PATH_DEFAULT    "/var/log/redwood_fpdec.log"
 #define RW_FPDEC_DEBOUNCE_MS         1500u
@@ -2318,11 +2319,18 @@ struct FairPlayAutoDecrypt {
 		}
 	}
 
+	std::string resolve_fpdec_bin(void) const {
+		if (access(fpdec_bin.c_str(), X_OK) == 0) return fpdec_bin;
+		if (access(RW_FPDEC_BIN_ALT, X_OK) == 0) return RW_FPDEC_BIN_ALT;
+		return fpdec_bin;
+	}
+
 	std::string run_fpdec_argv_sync(const char *trigger, char *const argv_cmd[], bool single_bundle) {
 		pthread_mutex_lock(&scan_mu);
 		std::vector<std::string> sels;
 		size_t cred_cnt = list_credentials(sels);
-		bool bin_ok = (access(fpdec_bin.c_str(), X_OK) == 0);
+		std::string bin_path = resolve_fpdec_bin();
+		bool bin_ok = (access(bin_path.c_str(), X_OK) == 0);
 		sync_armed_marker(cred_cnt, bin_ok);
 
 		if (!rw_fpdec_should_spawn_scan(cred_cnt, bin_ok)) {
@@ -2359,7 +2367,7 @@ struct FairPlayAutoDecrypt {
 		(void)posix_spawn_file_actions_addclose(&fa, pfd[0]);
 
 		pid_t pid = -1;
-		int sp = posix_spawn(&pid, fpdec_bin.c_str(), &fa, NULL, argv_cmd, environ);
+		int sp = posix_spawn(&pid, bin_path.c_str(), &fa, NULL, argv_cmd, environ);
 		posix_spawn_file_actions_destroy(&fa);
 		if (devnull >= 0) close(devnull);
 		close(pfd[1]);
@@ -2469,15 +2477,24 @@ struct FairPlayAutoDecrypt {
 	}
 
 	std::string run_scan_sync(const char *trigger) {
-		char *argv_scan[10] = {
-			(char *)fpdec_bin.c_str(),
-			(char *)"--scan-installed",
-			(char *)"--apps-root", (char *)apps_root.c_str(),
-			(char *)"--cred-dir",  (char *)cred_dir.c_str(),
-			(char *)"--resign",    (char *)ldid_bin.c_str(),
-			(char *)"--json",
-			NULL,
-		};
+		std::string bin_path = resolve_fpdec_bin();
+		bool have_ldid = (access(ldid_bin.c_str(), X_OK) == 0);
+		char *argv_scan[10];
+		int argc = 0;
+		argv_scan[argc++] = (char *)bin_path.c_str();
+		argv_scan[argc++] = (char *)"--scan-installed";
+		argv_scan[argc++] = (char *)"--apps-root";
+		argv_scan[argc++] = (char *)apps_root.c_str();
+		argv_scan[argc++] = (char *)"--cred-dir";
+		argv_scan[argc++] = (char *)cred_dir.c_str();
+		if (have_ldid) {
+			argv_scan[argc++] = (char *)"--resign";
+			argv_scan[argc++] = (char *)ldid_bin.c_str();
+		} else {
+			argv_scan[argc++] = (char *)"--no-resign";
+		}
+		argv_scan[argc++] = (char *)"--json";
+		argv_scan[argc] = NULL;
 		return run_fpdec_argv_sync(trigger, argv_scan, false);
 	}
 
@@ -2499,14 +2516,23 @@ struct FairPlayAutoDecrypt {
 		if (strncmp(bun_real, root_real, rlen) != 0 || bun_real[rlen] != '/') {
 			return "{\"status\":\"error\",\"error\":\"bundle_outside_root\"}";
 		}
-		char *argv_bun[10] = {
-			(char *)fpdec_bin.c_str(),
-			(char *)"--bundle",   bun_real,
-			(char *)"--cred-dir", (char *)cred_dir.c_str(),
-			(char *)"--resign",   (char *)ldid_bin.c_str(),
-			(char *)"--json",
-			NULL,
-		};
+		std::string bin_path = resolve_fpdec_bin();
+		bool have_ldid = (access(ldid_bin.c_str(), X_OK) == 0);
+		char *argv_bun[10];
+		int argc = 0;
+		argv_bun[argc++] = (char *)bin_path.c_str();
+		argv_bun[argc++] = (char *)"--bundle";
+		argv_bun[argc++] = bun_real;
+		argv_bun[argc++] = (char *)"--cred-dir";
+		argv_bun[argc++] = (char *)cred_dir.c_str();
+		if (have_ldid) {
+			argv_bun[argc++] = (char *)"--resign";
+			argv_bun[argc++] = (char *)ldid_bin.c_str();
+		} else {
+			argv_bun[argc++] = (char *)"--no-resign";
+		}
+		argv_bun[argc++] = (char *)"--json";
+		argv_bun[argc] = NULL;
 		return run_fpdec_argv_sync(trigger, argv_bun, true);
 	}
 
@@ -2548,7 +2574,7 @@ struct FairPlayAutoDecrypt {
 	std::string build_status_json(void) {
 		std::vector<std::string> sels;
 		size_t cred_cnt = list_credentials(sels);
-		bool bin_ok = (access(fpdec_bin.c_str(), X_OK) == 0);
+		bool bin_ok = (access(resolve_fpdec_bin().c_str(), X_OK) == 0);
 
 		pthread_mutex_lock(&mu);
 		bool active = watcher_active;
@@ -2641,7 +2667,7 @@ struct FairPlayAutoDecrypt {
 		{
 			std::vector<std::string> sels;
 			size_t ccnt = list_credentials(sels);
-			bool bok = (access(fpdec_bin.c_str(), X_OK) == 0);
+			bool bok = (access(resolve_fpdec_bin().c_str(), X_OK) == 0);
 			sync_armed_marker(ccnt, bok);
 			(void)process_pending_requests();
 			if (rw_fpdec_should_spawn_scan(ccnt, bok)) {
@@ -2707,7 +2733,7 @@ struct FairPlayAutoDecrypt {
 					}
 					if (evs[i].udata == (void *)1) {
 						std::vector<std::string> sels;
-						sync_armed_marker(list_credentials(sels), access(fpdec_bin.c_str(), X_OK) == 0);
+						sync_armed_marker(list_credentials(sels), access(resolve_fpdec_bin().c_str(), X_OK) == 0);
 					}
 					if (evs[i].udata == (void *)2) {
 						if (process_pending_requests()) {
