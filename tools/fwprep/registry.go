@@ -423,6 +423,10 @@ func buildRegistry(dt *dtNode, camera bool) *regNode {
 	}
 	deviceFills = fillsFor
 	tree := dtToNodes(dt, id)
+	// The tree's own platform-name is a fixed placeholder (not the flagged kind iBoot fills),
+	// so set it here: MobileGestalt reads HardwarePlatform from the platform expert's
+	// platform-name, and the IODeviceTree root carries it too.
+	tree.props.set("platform-name", vData(platformNameOf(dt)))
 	// Only services the kernel implements (or that are harmless when present) are published:
 	// a published service sends its clients down the hardware path.
 	services := []*regNode{
@@ -572,7 +576,7 @@ func buildRegistry(dt *dtNode, camera bool) *regNode {
 		compatible, board = c, cstr(c)
 	}
 	platform := &regNode{name: board, class: "AppleARMPE",
-		chain: []string{"AppleARMPE", "IOPlatformExpert", "IOService", "IORegistryEntry", "OSObject"}, planes: 1, id: id.take(),
+		chain: []string{"AppleARMPE", "IOPlatformExpertDevice", "IOPlatformExpert", "IOService", "IORegistryEntry", "OSObject"}, planes: 1, id: id.take(),
 		props: vDict{{"IOPlatformSerialNumber", vStr("F2LXJ0NN0D27")},
 			{"IOPlatformUUID", vStr("6B0E3C9A-1D27-4F2A-9C11-D27A00000001")},
 			{"model", vData(model)}, {"compatible", vData(compatible)},
@@ -819,7 +823,7 @@ func makeRegistry(devicetree, out string, camera bool) error {
 
 // Bump whenever what buildRegistry makes changes: a root made before is made again at its
 // next boot (refreshRegistry).
-const registryVersion = "8\n"
+const registryVersion = "9\n"
 
 // The same for what buildRegistry makes of a watch's tree alone, so that a change there makes
 // the watches' registries again and leaves the phones' (which keep no tree to make one from
