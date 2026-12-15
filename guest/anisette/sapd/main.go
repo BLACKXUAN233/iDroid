@@ -118,12 +118,14 @@ func main() {
 			http.Error(w, "signer unavailable: "+err.Error(), http.StatusServiceUnavailable)
 			return
 		}
+		log.Printf("sapd: /sign %d bytes", len(body))
 		sig, err := sg.Sign(body)
 		if err != nil || len(sig) == 0 {
 			log.Printf("sapd: sign failed for %d bytes: %v", len(body), err)
 			http.Error(w, "sign failed", http.StatusInternalServerError)
 			return
 		}
+		log.Printf("sapd: signed %d -> %d bytes", len(body), len(sig))
 		w.Header().Set("Content-Type", "application/octet-stream")
 		_, _ = w.Write(sig)
 	})
