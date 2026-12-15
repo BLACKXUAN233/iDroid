@@ -1,0 +1,33 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+# Builds the Apple Account anisette daemon and the hook library from guest/anisette on the
+# Apple silicon runner, to be pushed into a device by hand. It does not change the app.
+name: Apple Account anisette
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'guest/anisette/**'
+      - 'scripts/build-anisette.sh'
+      - '.github/workflows/anisette.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  anisette:
+    runs-on: xcode-27
+    timeout-minutes: 45
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
+    steps:
+      - uses: actions/checkout@v7
+      - name: Build the anisette daemon and the hook library
+        run: sh scripts/build-anisette.sh
+      - uses: actions/upload-artifact@v7
+        with:
+          name: anisette
+          path: build/anisette/dist/
+          if-no-files-found: error
